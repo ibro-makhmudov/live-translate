@@ -17,11 +17,13 @@ No audio driver (BlackHole, Loopback) is needed.
 
 ## Install
 
-Unpack the folder, open Terminal in it and run:
+Open Terminal and run:
 
 ```bash
-./install.sh
+git clone git@github.com:ibro-makhmudov/live-translate.git && cd live-translate && ./install.sh
 ```
+
+To update later: `git pull && ./install.sh` in that folder.
 
 It installs `whisper-cpp` with Homebrew, downloads two speech models and a voice detector (about 1.6 GB),
 builds the app and copies it to `~/Applications/LiveTranslate.app`. Running it again is safe; finished
