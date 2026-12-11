@@ -91,10 +91,26 @@ final class SystemAudioTap {
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var ioProc: AudioDeviceIOProcID?
     private var outputListener: AudioObjectPropertyListenerBlock?
+    private var formatListener: AudioObjectPropertyListenerBlock?
     private let onSamples: ([Float]) -> Void
+    private let onError: (String) -> Void
 
-    init(onSamples: @escaping ([Float]) -> Void) {
+    init(onSamples: @escaping ([Float]) -> Void, onError: @escaping (String) -> Void) {
         self.onSamples = onSamples
+        self.onError = onError
+    }
+
+    /// Runs on `queue`. Core Audio may still be reconfiguring right after a change, so one retry.
+    private func restart(_ why: String) {
+        Log.write("\(why), restarting tap")
+        close()
+        do { try open() } catch {
+            Log.write("tap restart failed, retrying: \(error)")
+            queue.asyncAfter(deadline: .now() + 0.5) { [self] in
+                close()
+                do { try open() } catch { onError("System audio capture stopped: \(error). Restart LiveTranslate.") }
+            }
+        }
     }
 
     func start() throws {
@@ -102,10 +118,7 @@ final class SystemAudioTap {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
                                                  mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            guard let self else { return }
-            Log.write("default output device changed, restarting tap")
-            self.close()
-            do { try self.open() } catch { Log.write("tap restart failed: \(error)") }
+            self?.restart("default output device changed")
         }
         outputListener = listener
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener)
@@ -140,7 +153,16 @@ final class SystemAudioTap {
 
         var format = AudioStreamBasicDescription()
         status = property(tapID, kAudioTapPropertyFormat, &format)
-        guard status == noErr else { close(); throw AudioError.coreAudio("reading the tap format", status) }
+        guard status == noErr, format.mSampleRate > 0 else { close(); throw AudioError.coreAudio("reading the tap format", status) }
+
+        // A Bluetooth headset drops to 16 or 24 kHz when a call opens its microphone; the tap must follow.
+        var formatAddress = AudioObjectPropertyAddress(mSelector: kAudioTapPropertyFormat,
+                                                       mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        let formatChanged: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.restart("tap format changed")
+        }
+        formatListener = formatChanged
+        AudioObjectAddPropertyListenerBlock(tapID, &formatAddress, queue, formatChanged)
 
         let aggregate: [String: Any] = [
             kAudioAggregateDeviceNameKey: "LiveTranslate",
@@ -175,6 +197,12 @@ final class SystemAudioTap {
         }
         ioProc = nil
         if tapID != kAudioObjectUnknown {
+            if let formatListener {
+                var formatAddress = AudioObjectPropertyAddress(mSelector: kAudioTapPropertyFormat,
+                                                               mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+                AudioObjectRemovePropertyListenerBlock(tapID, &formatAddress, queue, formatListener)
+            }
+            formatListener = nil
             AudioHardwareDestroyProcessTap(tapID)
             tapID = AudioObjectID(kAudioObjectUnknown)
         }
@@ -183,6 +211,7 @@ final class SystemAudioTap {
 
 final class Microphone {
     private let engine = AVAudioEngine()
+    private var observer: NSObjectProtocol?
     private let queue = DispatchQueue(label: "livetranslate.mic")
     private let resampler = Resampler()
     private let onSamples: ([Float]) -> Void
@@ -199,15 +228,16 @@ final class Microphone {
                     return
                 }
                 do {
-                    let input = self.engine.inputNode
-                    let format = input.outputFormat(forBus: 0)
-                    guard format.sampleRate > 0, format.channelCount > 0 else { throw AudioError.message("No microphone found.") }
-                    input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-                        let mono = downmix(buffer.audioBufferList, format.streamDescription.pointee)
-                        guard !mono.isEmpty else { return }
-                        self.queue.async { self.onSamples(self.resampler.convert(mono, rate: format.sampleRate)) }
+                    try self.startEngine()
+                    // The engine stops itself when the input device or its format changes.
+                    self.observer = NotificationCenter.default.addObserver(
+                        forName: .AVAudioEngineConfigurationChange, object: self.engine, queue: .main
+                    ) { [weak self] _ in
+                        guard let self else { return }
+                        Log.write("microphone configuration changed, restarting")
+                        self.engine.inputNode.removeTap(onBus: 0)
+                        do { try self.startEngine() } catch { completion(error) }
                     }
-                    try self.engine.start()
                     completion(nil)
                 } catch {
                     completion(error)
@@ -216,7 +246,21 @@ final class Microphone {
         }
     }
 
+    private func startEngine() throws {
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw AudioError.message("No microphone found.") }
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            let mono = downmix(buffer.audioBufferList, format.streamDescription.pointee)
+            guard !mono.isEmpty else { return }
+            self.queue.async { self.onSamples(self.resampler.convert(mono, rate: format.sampleRate)) }
+        }
+        try engine.start()
+    }
+
     func stop() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
     }

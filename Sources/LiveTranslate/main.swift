@@ -74,7 +74,9 @@ final class Pipeline {
                 source.start(onSamples: { segmenter.feed($0) }, onEnd: { Log.write("file finished") })
             } else {
                 // Off the main thread: the first start waits for the answer to the macOS permission prompt.
-                let tap = SystemAudioTap { segmenter.feed($0) }
+                let tap = SystemAudioTap(onSamples: { segmenter.feed($0) }, onError: { [weak self] message in
+                    DispatchQueue.main.async { self?.fail(message) }
+                })
                 self.tap = tap
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     do { try tap.start() } catch { DispatchQueue.main.async { self?.fail("\(error)") } }
@@ -158,9 +160,8 @@ final class Pipeline {
         refreshStatus()
     }
 
+    /// Called right before the process exits; the private tap and its device die with the process.
     func stop() {
-        tap?.stop()
-        microphone?.stop()
         logSummary()
     }
 

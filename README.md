@@ -64,7 +64,7 @@ Measured on a MacBook with M4 and 16 GB, Russian speech, December 2026:
 
 | Model | Phrase finished to text on screen | Notes |
 |---|---|---|
-| medium (default) | 1.2 s on a quiet Mac, 1.5 to 3.5 s with Chrome playing video and a dev stack running | fluent; sometimes wrong on names, numbers' units and negations |
+| medium (default) | 1.2 s on a quiet Mac; 1.0 to 3.4 s (median 1.3 s) live from a YouTube talk in Chrome with a dev stack running | fluent; sometimes wrong on names, numbers' units and negations |
 | large-v3 | 2 s on a quiet Mac, 4 to 7 s on a busy one | clearly better on terms, numbers and negations; falls behind when the Mac is busy |
 
 The grey first guess appears earlier, usually 1.5 to 2.5 s after someone starts a sentence. A phrase is cut at
