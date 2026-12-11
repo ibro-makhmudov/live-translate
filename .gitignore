@@ -1,0 +1,6 @@
+.build/
+build/
+dist/
+models/
+spikes/
+.DS_Store
