@@ -20,7 +20,7 @@ No audio driver (BlackHole, Loopback) is needed.
 Open Terminal and run:
 
 ```bash
-git clone git@github.com:ibro-makhmudov/live-translate.git && cd live-translate && ./install.sh
+git clone https://github.com/ibro-makhmudov/live-translate.git && cd live-translate && ./install.sh
 ```
 
 To update later: `git pull && ./install.sh` in that folder.
